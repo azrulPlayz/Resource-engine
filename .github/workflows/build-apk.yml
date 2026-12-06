@@ -1,0 +1,40 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Build APK
+        run: |
+          Z=$(ls ResourceEngine*.zip 2>/dev/null | sort -V | tail -n1)
+          if [ -z "$Z" ]; then echo "::error title=ZIP tidak ada::Upload ResourceEngine_M2.zip ke root repo"; exit 1; fi
+          mkdir -p "$RUNNER_TEMP/src/ResourceEngine"
+          unzip -q "$Z" -d "$RUNNER_TEMP/src/ResourceEngine"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdk" --licenses > /dev/null || true
+          "$sdk" "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+          cd "$RUNNER_TEMP/src/ResourceEngine"
+          set +e
+          gradle --no-daemon --console=plain :app:assembleDebug 2>&1 | tee build.log
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then
+            msg=$(grep -E -B1 -A8 "What went wrong|error:|CMake Error|fatal error|FAILED" build.log | head -n 25 | cut -c1-220 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=Penyebab error build::$msg"
+            exit $code
+          fi
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ResourceEngine-apk
+          path: app-debug.apk
+          if-no-files-found: error
