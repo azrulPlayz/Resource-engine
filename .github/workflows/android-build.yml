@@ -1,0 +1,59 @@
+name: Android Build
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate project
+        run: |
+          missing=0
+          for f in settings.gradle build.gradle app/build.gradle app/src/main/AndroidManifest.xml app/src/main/cpp/CMakeLists.txt app/src/main/cpp/engine.cpp app/src/main/java/com/resourceengine/game/MainActivity.java app/src/main/java/com/resourceengine/game/NativeBridge.java app/src/main/assets/scripts/main.lua app/src/main/assets/scripts/player.lua; do
+            if [ ! -f "$f" ]; then echo "::error title=File hilang::$f tidak ada di repo (struktur folder harus sama dengan ZIP)"; missing=1; fi
+          done
+          exit $missing
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK (pakai SDK bawaan runner)
+        run: |
+          SM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SM" --licenses > /dev/null || true
+          "$SM" "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build debug APK
+        run: |
+          set +e
+          gradle --no-daemon --console=plain assembleDebug 2>&1 | tee build.log
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then
+            msg=$(grep -E -B1 -A8 "What went wrong|error:|CMake Error|fatal error|FAILED" build.log | head -n 25 | cut -c1-220 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=Penyebab error build::$msg"
+          fi
+          exit $code
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ResourceEngine-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
